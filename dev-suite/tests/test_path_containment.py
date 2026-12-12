@@ -123,3 +123,14 @@ async def test_apply_code_skips_unsafe_target_paths(repo):
     paths_read = [f["path"] for f in result["parsed_files"]]
     assert paths_read == ["src/main.py"]
     assert any("unsafe target path" in t for t in result["trace"])
+
+
+def test_unknown_home_fails_closed(repo, monkeypatch):
+    """If the home folder can't be determined, don't trust ancestor repo roots."""
+    root, ws = repo
+
+    def boom(cls):
+        raise RuntimeError("no home")
+
+    monkeypatch.setattr(Path, "home", classmethod(boom))
+    assert find_repo_root(ws) == ws.resolve()

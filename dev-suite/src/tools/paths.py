@@ -35,8 +35,11 @@ def _is_unsafe_boundary(path: Path) -> bool:
         return True
     try:
         return path == Path.home().resolve()
-    except (RuntimeError, OSError):  # no resolvable home folder
-        return False
+    except (RuntimeError, OSError, KeyError):
+        # Home folder can't be determined (e.g. HOME unset in a container).
+        # Fail closed: treat the candidate as too broad, so callers fall back
+        # to the workspace itself rather than a possibly-home repo root.
+        return True
 
 
 def find_repo_root(start: Path) -> Path:
@@ -91,7 +94,7 @@ def is_contained(path: Path, root: Path) -> bool:
 
 
 def resolve_contained(
-    requested: str | Path,
+    requested: str | Path | None,
     workspace_root: Path,
     allowed_root: Path | None = None,
 ) -> Path:
