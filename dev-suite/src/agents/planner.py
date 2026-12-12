@@ -41,13 +41,15 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ..model_defaults import DEFAULT_PLANNER_MODEL as _DEFAULT_PLANNER_MODEL
+from ..model_defaults import planner_model
 from ..tools.github_fetch import extract_github_refs, fetch_refs_as_context_items
 
 logger = logging.getLogger(__name__)
 
 # Default model for the Planner agent — lightweight and cheap.
 # Override via PLANNER_MODEL env var.
-DEFAULT_PLANNER_MODEL = "gemini-3.1-flash-lite-preview"
+DEFAULT_PLANNER_MODEL = _DEFAULT_PLANNER_MODEL  # see src/model_defaults.py
 
 # Session TTL in seconds (30 minutes idle timeout)
 SESSION_TTL_SECONDS = 30 * 60
@@ -675,7 +677,7 @@ Rules:
 
 def _get_planner_model_name() -> str:
     """Get the configured planner model name."""
-    return os.getenv("PLANNER_MODEL", DEFAULT_PLANNER_MODEL)
+    return planner_model()
 
 
 def _format_github_context_block(github_context: list[dict]) -> str:

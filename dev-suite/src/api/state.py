@@ -21,7 +21,6 @@ Usage:
 from __future__ import annotations
 
 import logging
-import os
 import time
 import uuid
 from datetime import datetime, timezone
@@ -47,6 +46,7 @@ from dotenv import load_dotenv
 # the stale-shell-env attack vector is about.
 load_dotenv()
 
+from ..model_defaults import architect_model, developer_model, qa_model
 from ..workspace import WorkspaceManager
 from .events import EventType, SSEEvent, event_bus
 from .models import (
@@ -112,9 +112,9 @@ class StateManager:
 
     def _init_agents(self) -> dict[str, AgentInfo]:
         return {
-            "arch": AgentInfo(id="arch", name="Architect", model=os.getenv("ARCHITECT_MODEL", "gemini-3-flash-preview"), status=AgentStatus.IDLE, color="#22d3ee"),
-            "dev": AgentInfo(id="dev", name="Lead Dev", model=os.getenv("DEVELOPER_MODEL", "claude-sonnet-4-20250514"), status=AgentStatus.IDLE, color="#a78bfa"),
-            "qa": AgentInfo(id="qa", name="QA Agent", model=os.getenv("QA_MODEL", "claude-sonnet-4-20250514"), status=AgentStatus.IDLE, color="#34d399"),
+            "arch": AgentInfo(id="arch", name="Architect", model=architect_model(), status=AgentStatus.IDLE, color="#22d3ee"),
+            "dev": AgentInfo(id="dev", name="Lead Dev", model=developer_model(), status=AgentStatus.IDLE, color="#a78bfa"),
+            "qa": AgentInfo(id="qa", name="QA Agent", model=qa_model(), status=AgentStatus.IDLE, color="#34d399"),
         }
 
     def get_agents(self) -> list[AgentInfo]:

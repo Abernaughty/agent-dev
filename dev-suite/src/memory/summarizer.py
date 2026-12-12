@@ -14,6 +14,8 @@ import json
 import logging
 import os
 
+from ..model_defaults import developer_model
+
 logger = logging.getLogger(__name__)
 
 
@@ -93,7 +95,7 @@ def summarize_writes_sync(
 
     Args:
         raw_writes: List of memory write dicts with content, tier, module, etc.
-        model: Override model name (default: DEVELOPER_MODEL env or claude-sonnet-4-20250514).
+        model: Override model name (default: DEVELOPER_MODEL env or the developer default).
         api_key: Override API key (default: ANTHROPIC_API_KEY env).
 
     Returns:
@@ -107,7 +109,7 @@ def summarize_writes_sync(
         logger.info("[SUMMARIZER] %d entries - too few to summarize, returning as-is", len(raw_writes))
         return raw_writes
 
-    model_name = model or os.getenv("DEVELOPER_MODEL", "claude-sonnet-4-20250514")
+    model_name = model or developer_model()
     key = api_key or os.getenv("ANTHROPIC_API_KEY", "")
 
     if not key:

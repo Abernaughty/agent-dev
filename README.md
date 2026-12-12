@@ -40,8 +40,8 @@ agent-dev/
 | Role | Default Model | Responsibility |
 |---|---|---|
 | Architect | Gemini 3 Flash (preview) — `gemini-3-flash-preview` | Creates structured blueprints. Never writes code. |
-| Lead Dev | Claude Sonnet 4 — `claude-sonnet-4-20250514` | Executes blueprints. Writes and refactors code. |
-| QA Agent | Claude Sonnet 4 — `claude-sonnet-4-20250514` | Runs tests, audits security, writes failure reports. |
+| Lead Dev | Claude Sonnet 5.5 — `claude-sonnet-5-5` | Executes blueprints. Writes and refactors code. |
+| QA Agent | Claude Sonnet 5.5 — `claude-sonnet-5-5` | Runs tests, audits security, writes failure reports. |
 
 Models are configurable per agent via `ARCHITECT_MODEL` / `DEVELOPER_MODEL` / `QA_MODEL` in `dev-suite/.env` (see `.env.example` for current defaults and options).
 

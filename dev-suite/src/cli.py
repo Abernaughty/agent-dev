@@ -29,6 +29,15 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .model_defaults import (
+    DEFAULT_ARCHITECT_MODEL,
+    DEFAULT_DEVELOPER_MODEL,
+    DEFAULT_QA_MODEL,
+    architect_model,
+    developer_model,
+    qa_model,
+)
+
 # ── Version ──
 
 __version__ = "0.2.0"
@@ -101,9 +110,9 @@ def validate_config() -> dict:
     optional_missing = [k for k in _OPTIONAL_KEYS if not _check_env_key(k)]
 
     models = {
-        "architect": os.getenv("ARCHITECT_MODEL", "gemini-3-flash-preview"),
-        "developer": os.getenv("DEVELOPER_MODEL", "claude-sonnet-4-20250514"),
-        "qa": os.getenv("QA_MODEL", "claude-sonnet-4-20250514"),
+        "architect": architect_model(),
+        "developer": developer_model(),
+        "qa": qa_model(),
     }
 
     budget: dict = {}
@@ -347,9 +356,9 @@ def _write_run_log(state, elapsed: float, task: str, workspace: str) -> None:
         "trace": list(state.trace) if state.trace else [],
         "timestamp": iso_timestamp,
         "models": {
-            "architect": os.getenv("ARCHITECT_MODEL", "gemini-3-flash-preview"),
-            "developer": os.getenv("DEVELOPER_MODEL", "claude-sonnet-4-20250514"),
-            "qa": os.getenv("QA_MODEL", "claude-sonnet-4-20250514"),
+            "architect": architect_model(),
+            "developer": developer_model(),
+            "qa": qa_model(),
         },
     }
 
@@ -405,15 +414,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_parser.add_argument(
         "--model-architect", type=str, default=None, metavar="MODEL",
-        help="Override Architect model (default: gemini-3-flash-preview)",
+        help=f"Override Architect model (default: {DEFAULT_ARCHITECT_MODEL})",
     )
     run_parser.add_argument(
         "--model-developer", type=str, default=None, metavar="MODEL",
-        help="Override Lead Dev model (default: claude-sonnet-4-20250514)",
+        help=f"Override Lead Dev model (default: {DEFAULT_DEVELOPER_MODEL})",
     )
     run_parser.add_argument(
         "--model-qa", type=str, default=None, metavar="MODEL",
-        help="Override QA model (default: claude-sonnet-4-20250514)",
+        help=f"Override QA model (default: {DEFAULT_QA_MODEL})",
     )
     run_parser.add_argument(
         "--budget", type=int, default=None, metavar="TOKENS",

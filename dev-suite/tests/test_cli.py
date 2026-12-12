@@ -9,6 +9,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.model_defaults import (
+    DEFAULT_ARCHITECT_MODEL,
+    DEFAULT_DEVELOPER_MODEL,
+    DEFAULT_QA_MODEL,
+)
 from src.cli import (
     __version__,
     _check_env_key,
@@ -218,9 +223,9 @@ class TestConfigValidation:
 
     def test_validate_config_default_models(self, valid_env):
         config = validate_config()
-        assert config["models"]["architect"] == "gemini-3-flash-preview"
-        assert config["models"]["developer"] == "claude-sonnet-4-20250514"
-        assert config["models"]["qa"] == "claude-sonnet-4-20250514"
+        assert config["models"]["architect"] == DEFAULT_ARCHITECT_MODEL
+        assert config["models"]["developer"] == DEFAULT_DEVELOPER_MODEL
+        assert config["models"]["qa"] == DEFAULT_QA_MODEL
 
     def test_validate_config_overridden_models(self, valid_env, monkeypatch):
         monkeypatch.setenv("ARCHITECT_MODEL", "gemini-2.0-ultra")
@@ -310,8 +315,8 @@ class TestDryRun:
         args = parser.parse_args(["run", "test task", "--dry-run"])
         handle_dry_run(args, str(tmp_path))
         captured = capsys.readouterr()
-        assert "gemini-3-flash-preview" in captured.out
-        assert "claude-sonnet-4-20250514" in captured.out
+        assert DEFAULT_ARCHITECT_MODEL in captured.out
+        assert DEFAULT_DEVELOPER_MODEL in captured.out
 
 
 # ── Environment Setup ──
