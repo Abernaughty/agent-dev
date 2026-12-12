@@ -604,7 +604,8 @@ def _find_repo_root(start: Path) -> Path:
     """Nearest ancestor containing ``.git`` (see ``tools.paths.find_repo_root``).
 
     Lets context gathering reach sibling directories (e.g., dashboard/ when
-    running from dev-suite/). Never returns the home folder or filesystem root.
+    running from dev-suite/). Won't widen the boundary to the home folder or
+    filesystem root when the workspace sits below them.
     """
     return find_repo_root(start)
 
@@ -1544,6 +1545,7 @@ async def qa_node(state: GraphState, config: RunnableConfig | None = None) -> di
                     full_path = _resolve_target_path(target_path, ws_root, repo_root)
                 except PathValidationError as e:
                     logger.warning("[QA] Skipping unsafe target path %s: %s", target_path, e)
+                    trace.append(f"qa: skipped unsafe target path {target_path!r}")
                     continue
                 if full_path.is_file():
                     try:

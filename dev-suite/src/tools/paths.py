@@ -43,7 +43,10 @@ def find_repo_root(start: Path) -> Path:
     """Return the nearest ancestor of ``start`` that contains ``.git``.
 
     Falls back to ``start`` when there is no ``.git`` above it, or when the
-    match is the home folder or filesystem root (see ``_is_unsafe_boundary``).
+    match is an ancestor that is too broad to be a boundary, i.e. the home
+    folder or filesystem root (see ``_is_unsafe_boundary``). If ``start``
+    itself is such a folder, it is returned as-is: the workspace was
+    deliberately set there, and nothing wider is ever returned.
     """
     start = start.resolve()
     for candidate in (start, *start.parents):
