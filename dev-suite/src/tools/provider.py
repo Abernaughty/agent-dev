@@ -30,6 +30,13 @@ from pathlib import Path, PurePosixPath
 import httpx
 from pydantic import BaseModel, Field
 
+from .paths import (
+    PathValidationError,
+    find_repo_root,
+    resolve_contained,
+    resolve_smart,
+)
+
 # -- Tool Definition Schema --
 
 
@@ -50,11 +57,8 @@ class ToolDefinition(BaseModel):
     parameters: dict = Field(default_factory=dict)
 
 
+
 # -- Exceptions --
-
-
-class PathValidationError(Exception):
-    """Raised when a filesystem path escapes the allowed workspace root."""
 
 
 class BlockedPathError(PathValidationError):
@@ -135,19 +139,8 @@ class ToolProvider(ABC):
 
 
 def _find_repo_root(start: Path) -> Path:
-    """Walk parent directories looking for a ``.git`` entry.
-
-    Returns the first ancestor containing ``.git``, or ``start`` itself
-    if none is found. Mirrors the helper in ``orchestrator.py`` so tool
-    handlers can reach sibling directories (e.g., ``dashboard/`` when
-    the workspace is ``dev-suite/``) just like ``gather_context_node``
-    already does for reads.
-    """
-    start = start.resolve()
-    for candidate in (start, *start.parents):
-        if (candidate / ".git").exists():
-            return candidate
-    return start
+    """Nearest ancestor containing ``.git`` (see ``paths.find_repo_root``)."""
+    return find_repo_root(start)
 
 
 def _resolve_path_smart(
@@ -155,33 +148,8 @@ def _resolve_path_smart(
     workspace_root: Path,
     allowed_root: Path,
 ) -> Path:
-    """Resolve ``requested`` against workspace or repo root.
-
-    Prefers workspace-relative resolution (existing behavior). Falls
-    back to repo-relative when the first path segment names a
-    top-level directory that exists in the repo but not the workspace
-    -- e.g., ``dashboard/...`` when the workspace is ``dev-suite/`` in
-    a monorepo.
-
-    This lets self-dev agents edit any file in the repo via the
-    obvious relative path without needing a ``../`` dance.
-    """
-    workspace_root = workspace_root.resolve()
-    allowed_root = allowed_root.resolve()
-
-    # No ambiguity when the two are the same.
-    if workspace_root == allowed_root:
-        return (workspace_root / requested).resolve()
-
-    parts = Path(requested).parts
-    if parts:
-        first_segment = parts[0]
-        in_workspace = (workspace_root / first_segment).exists()
-        in_repo = (allowed_root / first_segment).exists()
-        if not in_workspace and in_repo:
-            return (allowed_root / requested).resolve()
-
-    return (workspace_root / requested).resolve()
+    """Resolve against workspace or repo root (see ``paths.resolve_smart``)."""
+    return resolve_smart(requested, workspace_root, allowed_root)
 
 
 def _validate_path(
@@ -189,27 +157,11 @@ def _validate_path(
     workspace_root: Path,
     allowed_root: Path | None = None,
 ) -> Path:
-    """Validate that a path is within the allowed root.
+    """Resolve a path and check it stays inside ``allowed_root``.
 
-    ``allowed_root`` defines the security boundary (defaults to
-    ``workspace_root`` for backward compatibility). Paths resolve via
-    ``_resolve_path_smart``, which prefers workspace-relative and
-    falls back to repo-relative when the path's first segment is a
-    top-level repo dir not present in the workspace.
-
-    Raises ``PathValidationError`` if the resolved path escapes the
-    allowed root.
+    Raises ``PathValidationError`` if it escapes (see ``paths.resolve_contained``).
     """
-    security_root = (allowed_root or workspace_root).resolve()
-    resolved = _resolve_path_smart(requested, workspace_root, security_root)
-
-    if not str(resolved).startswith(str(security_root)):
-        raise PathValidationError(
-            f"Path '{requested}' resolves to '{resolved}' which is outside "
-            f"allowed root '{security_root}'"
-        )
-
-    return resolved
+    return resolve_contained(requested, workspace_root, allowed_root)
 
 
 # -- Local Tool Provider --

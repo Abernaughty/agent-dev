@@ -65,6 +65,7 @@ from .tools.code_parser import (
 )
 from .tools.github_fetch import extract_github_refs, fetch_issue_or_pr
 from .tools.mcp_bridge import READONLY_TOOLS
+from .tools.paths import PathValidationError, find_repo_root, resolve_contained
 from .tracing import add_trace_event, create_trace_config
 
 load_dotenv()
@@ -600,49 +601,30 @@ _PATH_PATTERN = re.compile(
 
 
 def _find_repo_root(start: Path) -> Path:
-    """Walk parent directories looking for a .git entry.
+    """Nearest ancestor containing ``.git`` (see ``tools.paths.find_repo_root``).
 
-    Returns the first ancestor containing .git, or `start` itself if
-    none is found. Used to let context gathering reach sibling
-    directories (e.g., dashboard/ when running from dev-suite/).
+    Lets context gathering reach sibling directories (e.g., dashboard/ when
+    running from dev-suite/). Never returns the home folder or filesystem root.
     """
-    start = start.resolve()
-    for candidate in (start, *start.parents):
-        if (candidate / ".git").exists():
-            return candidate
-    return start
+    return find_repo_root(start)
 
 
 def _resolve_target_path(
     target_path: str, workspace_root: Path, repo_root: Path
 ) -> Path:
-    """Resolve a Blueprint target_path against the correct root.
+    """Resolve a Blueprint target_path and check it stays inside ``repo_root``.
 
-    Mirrors LocalToolProvider's _resolve_path_smart so the orchestrator's
-    read-back of tool-written files finds the same file the agent wrote
-    via filesystem_patch/filesystem_write. Required when workspace_root
-    is a monorepo subfolder (e.g., dev-suite/) and target_path points
-    to a sibling dir (e.g., dashboard/foo.svelte) -- the tool wrote it
-    at repo_root/dashboard/foo.svelte, and we need to read from the
-    same place instead of a ghost under workspace_root/dashboard/.
+    Uses the same smart resolution as LocalToolProvider, so the orchestrator
+    reads back the same file the agent wrote: workspace-relative first, then
+    repo-relative for sibling top-level dirs (e.g., dashboard/foo.svelte when
+    the workspace is dev-suite/).
 
-    Prefers workspace-relative (preserves existing semantics for paths
-    that are genuinely under the workspace). Falls back to repo-relative
-    when the first segment is a top-level repo dir not present in the
-    workspace.
+    Raises:
+        PathValidationError: if the path is empty, or resolves outside
+            ``repo_root`` (``..`` escapes, absolute paths elsewhere, symlinks
+            pointing out). Issue #206.
     """
-    workspace_root = workspace_root.resolve()
-    repo_root = repo_root.resolve()
-    if workspace_root == repo_root:
-        return (workspace_root / target_path).resolve()
-    parts = Path(target_path).parts
-    if parts:
-        first = parts[0]
-        in_workspace = (workspace_root / first).exists()
-        in_repo = (repo_root / first).exists()
-        if not in_workspace and in_repo:
-            return (repo_root / target_path).resolve()
-    return (workspace_root / target_path).resolve()
+    return resolve_contained(target_path, workspace_root, repo_root)
 
 
 def _extract_file_paths_from_text(text: str) -> list[str]:
@@ -1423,7 +1405,12 @@ Write clean, well-documented code."""
             repo_root = _find_repo_root(ws_root)
             recovered_parts = []
             for target_path in blueprint.target_files:
-                full_path = _resolve_target_path(target_path, ws_root, repo_root)
+                try:
+                    full_path = _resolve_target_path(target_path, ws_root, repo_root)
+                except PathValidationError as e:
+                    logger.warning("[DEV] Skipping unsafe target path %s: %s", target_path, e)
+                    trace.append(f"developer: skipped unsafe target path {target_path!r}")
+                    continue
                 if full_path.is_file():
                     try:
                         file_content = full_path.read_text(encoding="utf-8")
@@ -1469,7 +1456,12 @@ async def apply_code_node(state: GraphState) -> dict:
     if wrote_via_tools and blueprint.target_files:
         disk_files = []
         for target_path in blueprint.target_files:
-            full_path = _resolve_target_path(target_path, workspace_root, repo_root)
+            try:
+                full_path = _resolve_target_path(target_path, workspace_root, repo_root)
+            except PathValidationError as e:
+                logger.warning("[APPLY_CODE] Skipping unsafe target path %s: %s", target_path, e)
+                trace.append(f"apply_code: skipped unsafe target path {target_path!r}")
+                continue
             if full_path.is_file():
                 try:
                     content = full_path.read_text(encoding="utf-8")
@@ -1504,6 +1496,11 @@ async def apply_code_node(state: GraphState) -> dict:
     for pf in safe_files:
         try:
             target = _resolve_target_path(pf.path, workspace_root, repo_root)
+        except PathValidationError as e:
+            logger.warning("[APPLY_CODE] Refusing to write unsafe path %s: %s", pf.path, e)
+            trace.append(f"apply_code: refused unsafe path {pf.path!r}")
+            continue
+        try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(pf.content, encoding="utf-8")
             written_count += 1
@@ -1543,7 +1540,11 @@ async def qa_node(state: GraphState, config: RunnableConfig | None = None) -> di
             repo_root = _find_repo_root(ws_root)
             recovered_parts = []
             for target_path in blueprint.target_files:
-                full_path = _resolve_target_path(target_path, ws_root, repo_root)
+                try:
+                    full_path = _resolve_target_path(target_path, ws_root, repo_root)
+                except PathValidationError as e:
+                    logger.warning("[QA] Skipping unsafe target path %s: %s", target_path, e)
+                    continue
                 if full_path.is_file():
                     try:
                         file_content = full_path.read_text(encoding="utf-8")
