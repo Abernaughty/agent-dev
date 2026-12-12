@@ -9,11 +9,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.model_defaults import (
-    DEFAULT_ARCHITECT_MODEL,
-    DEFAULT_DEVELOPER_MODEL,
-    DEFAULT_QA_MODEL,
-)
 from src.cli import (
     __version__,
     _check_env_key,
@@ -24,6 +19,11 @@ from src.cli import (
     handle_run,
     main,
     validate_config,
+)
+from src.model_defaults import (
+    DEFAULT_ARCHITECT_MODEL,
+    DEFAULT_DEVELOPER_MODEL,
+    DEFAULT_QA_MODEL,
 )
 
 # ── Fixtures ──
