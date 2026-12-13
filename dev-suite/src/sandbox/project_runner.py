@@ -22,11 +22,13 @@ Config is loaded from .dev-suite.json at the workspace root:
 import json
 import logging
 import os
+import subprocess
 import time
 from pathlib import Path
 
 from pydantic import BaseModel
 
+from ..tools.paths import sandbox_upload_violation
 from .e2b_runner import (
     CommandResult,
     ProjectValidationResult,
@@ -103,14 +105,43 @@ def load_project_validation_config(
 
 # -- Project File Reader --
 
+def _git_listed_files(workspace_root: Path) -> set[str] | None:
+    """Files git would track under ``workspace_root``, relative to it.
+
+    Tracked files plus untracked files that are not ignored, so .gitignore
+    is respected. Returns None if the workspace isn't in a git repo or git
+    isn't available.
+
+    Files inside initialized git submodules are not listed (git reports a
+    submodule as one entry), so they are not uploaded. Dependencies should be
+    installed in the sandbox, not uploaded.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(workspace_root), "ls-files", "-z",
+             "--cached", "--others", "--exclude-standard"],
+            capture_output=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return {p for p in proc.stdout.decode("utf-8", "replace").split("\0") if p}
+
+
 def _read_project_files(workspace_root: Path) -> dict[str, str]:
     """Read project files into a dict for sandbox upload.
 
     Skips binary files, excluded dirs, and respects size caps.
+    Issue #209: never includes secrets-blocklist files (e.g. .env) and, in a
+    git repo, skips anything .gitignore excludes. Logs what was left out.
     Returns {relative_path: content}.
     """
     files: dict[str, str] = {}
     total_size = 0
+    git_files = _git_listed_files(workspace_root)
+    excluded_secret: list[str] = []
+    excluded_ignored = 0
 
     for root, dirs, filenames in os.walk(workspace_root):
         # Prune excluded directories in-place
@@ -122,6 +153,13 @@ def _read_project_files(workspace_root: Path) -> dict[str, str]:
                 continue
 
             fpath = Path(root) / fname
+            rel_posix = fpath.relative_to(workspace_root).as_posix()
+            if sandbox_upload_violation(rel_posix):
+                excluded_secret.append(rel_posix)
+                continue
+            if git_files is not None and rel_posix not in git_files:
+                excluded_ignored += 1
+                continue
             try:
                 size = fpath.stat().st_size
             except OSError:
@@ -141,10 +179,16 @@ def _read_project_files(workspace_root: Path) -> dict[str, str]:
             except (UnicodeDecodeError, OSError):
                 continue
 
-            rel_path = str(fpath.relative_to(workspace_root))
-            files[rel_path] = content
+            files[rel_posix] = content
             total_size += size
 
+    if excluded_secret:
+        logger.warning(
+            "[PROJECT_VALIDATION] Not uploading %d sensitive file(s): %s",
+            len(excluded_secret), ", ".join(sorted(excluded_secret)),
+        )
+    if excluded_ignored:
+        logger.info("[PROJECT_VALIDATION] Skipped %d git-ignored file(s)", excluded_ignored)
     return files
 
 

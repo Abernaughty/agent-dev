@@ -26,10 +26,13 @@ does not accept template/envs kwargs in the installed SDK version.
 import logging
 import os
 import re
+import shlex
 from enum import Enum
 
 from e2b import Sandbox
 from pydantic import BaseModel
+
+from ..tools.paths import sandbox_upload_violation
 
 logger = logging.getLogger(__name__)
 
@@ -265,14 +268,26 @@ def _write_project_files(sbx: Sandbox, project_files: dict[str, str]) -> None:
 
     No more base64 encoding or run_code() file creation wrappers.
     Creates parent directories as needed.
+
+    Issue #209: this is the single point every upload goes through, so it
+    refuses secrets-blocklist files, anything in .git/, and non-relative
+    paths, whatever the caller passed in.
     """
     created_dirs: set[str] = set()
+    skipped: list[str] = []
     for fpath, content in project_files.items():
+        reason = sandbox_upload_violation(fpath)
+        if reason:
+            skipped.append(f"{fpath} ({reason})")
+            continue
+        fpath = fpath.replace("\\", "/")  # sandbox is Linux; keep in sync with the guard
         parent = os.path.dirname(fpath)
         if parent and parent not in created_dirs:
-            sbx.commands.run(f"mkdir -p '{parent}'")
+            sbx.commands.run(f"mkdir -p {shlex.quote(parent)}")
             created_dirs.add(parent)
         sbx.files.write(fpath, content)
+    if skipped:
+        logger.warning("[SANDBOX] Not uploaded (%d): %s", len(skipped), ", ".join(skipped))
 
 
 # -- Runner --
