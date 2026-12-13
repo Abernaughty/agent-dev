@@ -22,7 +22,6 @@ Async rationale (issue #27):
     and enables native async MCPToolProvider in issue #13.
 """
 
-import fnmatch
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path, PurePosixPath
@@ -31,8 +30,10 @@ import httpx
 from pydantic import BaseModel, Field
 
 from .paths import (
+    DEFAULT_BLOCKED_PATTERNS,
     PathValidationError,
     find_repo_root,
+    is_blocked_path,
     resolve_contained,
     resolve_smart,
 )
@@ -70,33 +71,7 @@ class ToolNotFoundError(Exception):
 
 
 # -- Secrets Blocklist (issue #157) --
-
-DEFAULT_BLOCKED_PATTERNS: list[str] = [
-    ".env", ".env.*", ".env.example",
-    "*.pem", "*.key", "*.p12", "*.pfx",
-    "id_rsa", "id_ed25519",
-]
-
-
-def is_blocked_path(path: str, patterns: list[str] | None = None) -> bool:
-    """Check if a file path matches any blocked security pattern.
-
-    Matches against the filename component only, so nested paths
-    like 'some/dir/.env' are still caught.
-
-    Args:
-        path: File path to check (relative or absolute).
-        patterns: Glob patterns to match against. Defaults to
-            DEFAULT_BLOCKED_PATTERNS.
-
-    Returns:
-        True if the path matches any blocked pattern.
-    """
-    if patterns is None:
-        patterns = DEFAULT_BLOCKED_PATTERNS
-
-    filename = Path(path).name
-    return any(fnmatch.fnmatch(filename, pattern) for pattern in patterns)
+# DEFAULT_BLOCKED_PATTERNS and is_blocked_path live in .paths (re-exported here).
 
 
 # -- Abstract Base Class --

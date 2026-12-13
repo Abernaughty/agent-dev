@@ -66,7 +66,7 @@ from .tools.code_parser import (
 )
 from .tools.github_fetch import extract_github_refs, fetch_issue_or_pr
 from .tools.mcp_bridge import READONLY_TOOLS
-from .tools.paths import PathValidationError, find_repo_root, resolve_contained
+from .tools.paths import PathValidationError, find_repo_root, is_blocked_path, resolve_contained
 from .tracing import add_trace_event, create_trace_config
 
 load_dotenv()
@@ -450,14 +450,19 @@ async def _run_tool_loop(
             current_messages.append(tool_msg)
             result_str = str(tool_msg.content)
             success = not result_str.startswith("Error")
-            tool_calls_log.append({
+            log_entry = {
                 "agent": agent_name,
                 "turn": turn + 1,
                 "tool": tc_name,
                 "args_preview": _sanitize_preview(str(tc_args)),
                 "result_preview": _sanitize_preview(result_str),
                 "success": success,
-            })
+            }
+            # Issue #207: remember which files were written, so apply_code
+            # and publish only pick up files this task actually changed.
+            if tc_name in _WRITE_TOOLS and isinstance(tc_args, dict) and isinstance(tc_args.get("path"), str):
+                log_entry["path"] = tc_args["path"]
+            tool_calls_log.append(log_entry)
             logger.info(
                 "[%s] turn %d/%d: %s(%s) -> %d chars in %dms [%s]",
                 agent_upper, turn + 1, max_turns,
@@ -518,11 +523,16 @@ def _build_retry_file_context(failure_report: FailureReport, blueprint: Blueprin
     parts = []
     total_chars = 0
     for file_path in files_to_read:
+        # Issue #207: these paths come from LLM output. Keep them inside the
+        # workspace and never read blocklisted files into a prompt.
+        if is_blocked_path(file_path):
+            logger.warning("[RETRY] Blocked file skipped: %s", file_path)
+            continue
         try:
-            full_path = (workspace_root / file_path).resolve()
-            if not full_path.is_relative_to(workspace_root):
-                logger.warning("[RETRY] Path traversal blocked: %s", file_path)
-                continue
+            full_path = resolve_contained(file_path, workspace_root)
+        except PathValidationError:
+            logger.warning("[RETRY] Path traversal blocked: %s", file_path)
+            continue
         except (ValueError, OSError):
             continue
         if not full_path.is_file():
@@ -609,6 +619,32 @@ def _find_repo_root(start: Path) -> Path:
     filesystem root when the workspace sits below them.
     """
     return find_repo_root(start)
+
+
+_WRITE_TOOLS = ("filesystem_write", "filesystem_patch")
+
+
+def _written_paths(tool_calls_log: list[dict], workspace_root: Path, repo_root: Path) -> set[Path] | None:
+    """Resolved paths of files successfully written by tools, or None if unknown.
+
+    Returns None when no write entry records a usable ``path`` (older logs,
+    or every recorded path failed validation), so callers fall back to their
+    previous behaviour instead of dropping every file. Paths that fail
+    validation are ignored.
+    """
+    recorded = [
+        tc["path"] for tc in tool_calls_log
+        if tc.get("tool") in _WRITE_TOOLS and tc.get("success") and isinstance(tc.get("path"), str)
+    ]
+    if not recorded:
+        return None
+    out: set[Path] = set()
+    for p in recorded:
+        try:
+            out.add(resolve_contained(p, workspace_root, repo_root))
+        except PathValidationError:
+            continue
+    return out or None
 
 
 def _resolve_target_path(
@@ -1456,6 +1492,7 @@ async def apply_code_node(state: GraphState) -> dict:
         for tc in tool_calls_log
     )
     if wrote_via_tools and blueprint.target_files:
+        written = _written_paths(tool_calls_log, workspace_root, repo_root)
         disk_files = []
         for target_path in blueprint.target_files:
             try:
@@ -1463,6 +1500,10 @@ async def apply_code_node(state: GraphState) -> dict:
             except PathValidationError as e:
                 logger.warning("[APPLY_CODE] Skipping unsafe target path %s: %s", target_path, e)
                 trace.append(f"apply_code: skipped unsafe target path {target_path!r}")
+                continue
+            if written is not None and full_path not in written:
+                # Issue #207: only pick up files a write tool actually touched.
+                trace.append(f"apply_code: {target_path} not written this task -- not included")
                 continue
             if full_path.is_file():
                 try:

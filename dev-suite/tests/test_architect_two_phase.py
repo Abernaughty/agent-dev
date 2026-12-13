@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.tools import Tool
+from pydantic import ValidationError
 
 from src.agents.architect import Blueprint
 from src.orchestrator import (
@@ -71,8 +72,14 @@ class TestBlueprintSufficiency:
         assert _blueprint_is_sufficient(_bp(target_files=["TBD"])) is False
 
     def test_blank_entry_is_insufficient(self):
-        assert _blueprint_is_sufficient(_bp(target_files=[""])) is False
-        assert _blueprint_is_sufficient(_bp(target_files=["  "])) is False
+        # Issue #207: blank paths are now rejected when the Blueprint is
+        # built, which makes Phase 1 parsing fail and escalates to Phase 2
+        # (same outcome as before). The heuristic still treats them as
+        # insufficient for Blueprints built without validation.
+        with pytest.raises(ValidationError):
+            _bp(target_files=[""])
+        unchecked = _bp().model_copy(update={"target_files": ["", "  "]})
+        assert _blueprint_is_sufficient(unchecked) is False
 
     def test_short_instructions_is_insufficient(self):
         assert _blueprint_is_sufficient(_bp(instructions="Fix it")) is False
