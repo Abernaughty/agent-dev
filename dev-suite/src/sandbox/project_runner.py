@@ -111,6 +111,10 @@ def _git_listed_files(workspace_root: Path) -> set[str] | None:
     Tracked files plus untracked files that are not ignored, so .gitignore
     is respected. Returns None if the workspace isn't in a git repo or git
     isn't available.
+
+    Files inside initialized git submodules are not listed (git reports a
+    submodule as one entry), so they are not uploaded. Dependencies should be
+    installed in the sandbox, not uploaded.
     """
     try:
         proc = subprocess.run(

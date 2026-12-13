@@ -280,6 +280,7 @@ def _write_project_files(sbx: Sandbox, project_files: dict[str, str]) -> None:
         if reason:
             skipped.append(f"{fpath} ({reason})")
             continue
+        fpath = fpath.replace("\\", "/")  # sandbox is Linux; keep in sync with the guard
         parent = os.path.dirname(fpath)
         if parent and parent not in created_dirs:
             sbx.commands.run(f"mkdir -p {shlex.quote(parent)}")

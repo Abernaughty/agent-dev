@@ -267,6 +267,8 @@ def sandbox_upload_violation(path: str) -> str | None:
     """
     if not isinstance(path, str) or not path.strip():
         return "empty path"
+    if "\x00" in path:
+        return "NUL byte in path"
     norm = path.replace("\\", "/")
     if norm.startswith("/") or _DRIVE_RE.match(norm):
         return "absolute path"

@@ -60,6 +60,7 @@ def test_gitignore_respected_and_secrets_still_blocked(tmp_path):
     ("/etc/passwd", False),
     ("../x.py", False),
     ("", False),
+    ("src/a\x00b.py", False),
 ])
 def test_sandbox_upload_violation(path, ok):
     assert (sandbox_upload_violation(path) is None) is ok
@@ -72,9 +73,10 @@ def test_write_project_files_guard_and_quoting():
         ".env": "SECRET",
         ".git/hooks/pre-commit": "evil",
         "it's dir/f.py": "y",
+        "win\\style\\g.py": "z",
     })
     written = [c.args[0] for c in sbx.files.write.call_args_list]
-    assert written == ["src/app.py", "it's dir/f.py"]
+    assert written == ["src/app.py", "it's dir/f.py", "win/style/g.py"]
     mkdirs = [c.args[0] for c in sbx.commands.run.call_args_list]
     assert "mkdir -p src" in mkdirs
     assert "mkdir -p 'it'\"'\"'s dir'" in mkdirs
