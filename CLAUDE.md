@@ -29,6 +29,8 @@ uv run python -m src --task "description"  # Run with a task
 uv run pytest tests/ -v                    # Run all tests
 uv run pytest tests/test_api.py -v         # Run API tests only
 uv run pytest tests/test_e2e.py -v         # Run E2E tests
+uv run ruff check src/ tests/              # Lint
+uv run ty check src --baseline ty-baseline.json  # Type check (only new issues fail)
 ```
 
 ### Dashboard API
