@@ -874,7 +874,8 @@ async def gather_context_node(state: GraphState) -> dict:
             mentioned_files.append(resolved)
 
     # Source 3: Auto-inferred files (workspace keyword matching)
-    inferred_files = _infer_relevant_files(workspace_root, task_description)
+    # Issue #219: filesystem scans and reads run in a worker thread.
+    inferred_files = await asyncio.to_thread(_infer_relevant_files, workspace_root, task_description)
 
     # Merge: explicit > mentioned > inferred (deduplicated)
     seen: set[str] = set()
@@ -887,8 +888,8 @@ async def gather_context_node(state: GraphState) -> dict:
 
     gathered: list[dict] = []
     if ordered_files:
-        gathered = _read_context_files(
-            ordered_files, workspace_root, allowed_root=repo_root
+        gathered = await asyncio.to_thread(
+            _read_context_files, ordered_files, workspace_root, allowed_root=repo_root
         )
 
     # Source 4a: Planner-supplied pre-fetched context (issue #193 PR 2).
@@ -1122,7 +1123,7 @@ async def architect_node(
     retry_count = state.get("retry_count", 0)
     tokens_used = state.get("tokens_used", 0)
     logger.info("[ARCH] retry_count=%d, tokens_used=%d, status=%s", retry_count, tokens_used, state.get("status", "unknown"))
-    memory_context = _fetch_memory_context(state.get("task_description", ""))
+    memory_context = await asyncio.to_thread(_fetch_memory_context, state.get("task_description", ""))
     memory_block = ""
     if memory_context:
         memory_block = "\n\nProject context from memory:\n" + "\n".join(f"- {c}" for c in memory_context)
@@ -1794,7 +1795,8 @@ async def sandbox_validate_node(state: GraphState) -> dict:
         result = None
         if plan.strategy == ValidationStrategy.PROJECT:
             trace.append(f"sandbox_validate: running project validation ({len(plan.commands)} commands)")
-            result = _run_project_validation(
+            result = await asyncio.to_thread(
+                _run_project_validation,
                 config=plan.project_config,
                 workspace_root=workspace_path,
                 parsed_files=parsed_files if parsed_files else None,
@@ -1802,10 +1804,10 @@ async def sandbox_validate_node(state: GraphState) -> dict:
             )
         elif plan.strategy == ValidationStrategy.SCRIPT_EXEC:
             trace.append(f"sandbox_validate: executing script {plan.script_file}")
-            result = _run_sandbox_script(script_file=plan.script_file, template=plan.template, parsed_files=parsed_files if parsed_files else None)
+            result = await asyncio.to_thread(_run_sandbox_script, script_file=plan.script_file, template=plan.template, parsed_files=parsed_files if parsed_files else None)
         elif plan.strategy in {ValidationStrategy.TEST_SUITE, ValidationStrategy.LINT_ONLY}:
             trace.append(f"sandbox_validate: running {len(plan.commands)} command(s) sequentially")
-            result = _run_sandbox_tests(commands=plan.commands, template=plan.template, parsed_files=parsed_files if parsed_files else None)
+            result = await asyncio.to_thread(_run_sandbox_tests, commands=plan.commands, template=plan.template, parsed_files=parsed_files if parsed_files else None)
         else:
             trace.append(f"sandbox_validate: unhandled strategy {plan.strategy.value} -- skipping")
             return {"sandbox_result": None, "trace": trace}
@@ -1832,35 +1834,44 @@ async def flush_memory_node(state: GraphState) -> dict:
     if not memory_writes:
         trace.append("flush_memory: no writes to flush")
         return {"trace": trace}
-    consolidated = summarize_writes_sync(memory_writes)
+    # Issue #219: the summarizer (LLM call) and Chroma writes are blocking,
+    # so run them in a worker thread to keep the event loop (API/SSE) free.
+    consolidated = await asyncio.to_thread(summarize_writes_sync, memory_writes)
     trace.append(f"flush_memory: summarizer {len(memory_writes)} -> {len(consolidated)} entries")
-    written_entries: list[dict] = []
     try:
-        store = _get_memory_store()
-        for entry in consolidated:
-            tier = entry.get("tier", "l1")
-            content = entry.get("content", "")
-            module = entry.get("module", "global")
-            source_agent = entry.get("source_agent", "unknown")
-            confidence = entry.get("confidence", 1.0)
-            sandbox_origin = entry.get("sandbox_origin", "none")
-            related_files = entry.get("related_files", "")
-            task_id = entry.get("task_id", "")
-            source_step = entry.get("source_step", "")
-            source_output_ref = entry.get("source_output_ref", "")
-            if tier == "l0-discovered":
-                store.add_l0_discovered(content, module=module, source_agent=source_agent, confidence=confidence, sandbox_origin=sandbox_origin, related_files=related_files, task_id=task_id, source_step=source_step, source_output_ref=source_output_ref)
-            elif tier == "l2":
-                store.add_l2(content, module=module, source_agent=source_agent, related_files=related_files, task_id=task_id, source_step=source_step, source_output_ref=source_output_ref)
-            else:
-                store.add_l1(content, module=module, source_agent=source_agent, confidence=confidence, sandbox_origin=sandbox_origin, related_files=related_files, task_id=task_id, source_step=source_step, source_output_ref=source_output_ref)
-            written_entries.append(entry)
+        written_entries = await asyncio.to_thread(_write_memory_entries, consolidated)
         trace.append(f"flush_memory: wrote {len(written_entries)} entries to store")
         logger.info("[FLUSH] Wrote %d memory entries", len(written_entries))
     except Exception as e:
+        written_entries = []
         trace.append(f"flush_memory: store write failed: {e}")
         logger.warning("[FLUSH] Memory store write failed: %s", e)
     return {"trace": trace, "memory_writes_flushed": written_entries}
+
+
+def _write_memory_entries(consolidated: list[dict]) -> list[dict]:
+    """Write consolidated memory entries to the store (blocking; run in a thread)."""
+    written_entries: list[dict] = []
+    store = _get_memory_store()
+    for entry in consolidated:
+        tier = entry.get("tier", "l1")
+        content = entry.get("content", "")
+        module = entry.get("module", "global")
+        source_agent = entry.get("source_agent", "unknown")
+        confidence = entry.get("confidence", 1.0)
+        sandbox_origin = entry.get("sandbox_origin", "none")
+        related_files = entry.get("related_files", "")
+        task_id = entry.get("task_id", "")
+        source_step = entry.get("source_step", "")
+        source_output_ref = entry.get("source_output_ref", "")
+        if tier == "l0-discovered":
+            store.add_l0_discovered(content, module=module, source_agent=source_agent, confidence=confidence, sandbox_origin=sandbox_origin, related_files=related_files, task_id=task_id, source_step=source_step, source_output_ref=source_output_ref)
+        elif tier == "l2":
+            store.add_l2(content, module=module, source_agent=source_agent, related_files=related_files, task_id=task_id, source_step=source_step, source_output_ref=source_output_ref)
+        else:
+            store.add_l1(content, module=module, source_agent=source_agent, confidence=confidence, sandbox_origin=sandbox_origin, related_files=related_files, task_id=task_id, source_step=source_step, source_output_ref=source_output_ref)
+        written_entries.append(entry)
+    return written_entries
 
 
 async def _publish_code_async(state: dict) -> dict:

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -94,6 +95,17 @@ def _blueprint_to_response(bp: Blueprint) -> BlueprintResponse:
     )
 
 
+DEFAULT_MAX_CONCURRENT_TASKS = 2
+
+
+def _max_concurrent_from_env() -> int:
+    """MAX_CONCURRENT_TASKS from the environment (default 2, minimum 1)."""
+    try:
+        return max(1, int(os.getenv("MAX_CONCURRENT_TASKS", DEFAULT_MAX_CONCURRENT_TASKS)))
+    except ValueError:
+        return DEFAULT_MAX_CONCURRENT_TASKS
+
+
 class TaskRunner:
     """Manages background orchestrator runs, emitting SSE events per node.
 
@@ -102,9 +114,13 @@ class TaskRunner:
     allowing us to emit granular SSE events to the dashboard.
     """
 
-    def __init__(self):
+    def __init__(self, max_concurrent: int | None = None):
         self._tasks: dict[str, asyncio.Task] = {}
         self._dev_tool_baselines: dict[str, int] = {}
+        # Issue #219: cap how many orchestrator runs execute at once. Extra
+        # submissions wait (stay queued) until a slot frees up.
+        self.max_concurrent = max_concurrent or _max_concurrent_from_env()
+        self._slots = asyncio.Semaphore(self.max_concurrent)
 
     def submit(
         self,
@@ -162,7 +178,12 @@ class TaskRunner:
     def running_count(self) -> int:
         return len(self._tasks)
 
-    async def _run_task(
+    async def _run_task(self, task_id: str, description: str, **kwargs) -> None:
+        """Wait for a free slot (MAX_CONCURRENT_TASKS), then run the task."""
+        async with self._slots:
+            await self._run_task_inner(task_id, description, **kwargs)
+
+    async def _run_task_inner(
         self,
         task_id: str,
         description: str,
