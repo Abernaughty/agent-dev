@@ -1,5 +1,6 @@
 {
   "_comment": "MCP server configuration — version pinning + subprocess spawning",
+  "_status": "Used only when TOOL_PROVIDER=mcp (default is the in-process local provider). Deprecated: MCP mode is planned for removal once the Lead Dev runs on the Claude Agent SDK (#229). Server pins are kept as-is and not upgraded (#239).",
   "last_reviewed": "2026-04-01",
   "blocked_file_patterns": [
     ".env", ".env.*", ".env.example",
