@@ -1552,8 +1552,9 @@ async def apply_code_node(state: GraphState) -> dict:
         # Issue #208: .git/ and protected dirs, checked on the resolved path
         reason = path_policy_violation(target.relative_to(repo_root.resolve()), write=True)
         if reason or is_blocked_path(pf.path):
-            logger.warning("[APPLY_CODE] Refusing to write %s: %s", pf.path, reason or "blocklisted file")
-            trace.append(f"apply_code: refused protected path {pf.path!r}")
+            why = reason or "blocklisted file"
+            logger.warning("[APPLY_CODE] Refusing to write %s: %s", pf.path, why)
+            trace.append(f"apply_code: refused protected path {pf.path!r} ({why})")
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)

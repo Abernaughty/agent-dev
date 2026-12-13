@@ -492,6 +492,7 @@ class LocalToolProvider(ToolProvider):
 
     async def _filesystem_list(self, path: str) -> str:
         """List contents of a directory within the allowed root."""
+        self._check_blocked(path)
         validated = _validate_path(path, self.workspace_root, self.allowed_root)
         self._check_policy(path, validated, write=False)
 

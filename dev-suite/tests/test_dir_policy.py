@@ -173,3 +173,37 @@ async def test_apply_code_refuses_protected_parsed_paths(repo, monkeypatch):
     assert not (repo / ".github" / "workflows" / "evil.yml").exists()
     assert (repo / "src" / "ok.py").read_text() == "ok = 1\n"
     assert any("refused protected path" in t for t in result["trace"])
+
+
+async def test_mcp_relative_symlink_into_git_blocked(tmp_path):
+    (tmp_path / ".git" / "hooks").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "hooks").symlink_to(tmp_path / ".git" / "hooks")
+    with pytest.raises(BlockedPathError):
+        await _mcp("write_file", str(tmp_path)).call_tool(
+            "write_file", {"path": "src/hooks/pre-commit", "content": "x"})
+
+
+async def test_mcp_unusual_path_key_still_checked():
+    with pytest.raises(BlockedPathError):
+        await _mcp("write_file").call_tool("write_file", {"file_path": ".git/hooks/x", "content": "x"})
+
+
+async def test_mcp_write_tool_without_path_fails_closed():
+    with pytest.raises(BlockedPathError, match="no path argument"):
+        await _mcp("write_file").call_tool("write_file", {"content": "x"})
+
+
+async def test_mcp_unknown_filesystem_tool_treated_as_write():
+    # e.g. a future delete_file on the filesystem server
+    with pytest.raises(BlockedPathError):
+        await _mcp("delete_file").call_tool("delete_file", {"path": ".github/workflows/ci.yml"})
+
+
+async def test_mcp_read_tool_without_path_allowed():
+    """list_allowed_directories takes no path; it must not be blocked."""
+    p = _mcp("list_allowed_directories")
+    # Passes the policy checks and fails later only because no server is connected.
+    with pytest.raises(Exception) as exc:
+        await p.call_tool("list_allowed_directories", {})
+    assert not isinstance(exc.value, BlockedPathError)
