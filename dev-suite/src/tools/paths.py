@@ -17,6 +17,7 @@ string-prefix check is not safe: ``/x/proj-secrets`` starts with ``/x/proj``.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -56,6 +57,64 @@ def is_blocked_path(path: str, patterns: list[str] | None = None) -> bool:
     return any(fnmatch.fnmatchcase(filename, pattern.lower()) for pattern in patterns)
 
 
+# -- Directory rules (issue #208) --
+
+# Never readable or writable by agents. A hook in .git/hooks runs on the
+# host the next time git is used, which would bypass the E2B sandbox.
+ALWAYS_DENIED_DIRS: tuple[str, ...] = (".git",)
+
+# Writable only with an explicit opt-in: these change how code runs on the
+# host or in CI (workflows, Claude Code settings/hooks, VS Code tasks).
+DEFAULT_PROTECTED_WRITE_DIRS: tuple[str, ...] = (".github/workflows", ".claude", ".vscode")
+
+ALLOW_PROTECTED_WRITES_ENV = "AGENT_ALLOW_PROTECTED_WRITES"
+
+
+def protected_write_dirs() -> tuple[str, ...]:
+    """Protected write dirs, or none if AGENT_ALLOW_PROTECTED_WRITES is set to a true value."""
+    if os.getenv(ALLOW_PROTECTED_WRITES_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
+        return ()
+    return DEFAULT_PROTECTED_WRITE_DIRS
+
+
+def _parts_lower(path: str | Path) -> list[str]:
+    norm = str(path).replace("\\", "/")
+    return [p.lower() for p in PurePosixPath(norm).parts if p not in ("", ".", "/")]
+
+
+def _contains_dir(parts: list[str], rule: str) -> bool:
+    """True if the rule's segments appear consecutively anywhere in ``parts``."""
+    rule_parts = _parts_lower(rule)
+    n = len(rule_parts)
+    return any(parts[i:i + n] == rule_parts for i in range(len(parts) - n + 1))
+
+
+def path_policy_violation(
+    path: str | Path,
+    *,
+    write: bool,
+    protected_dirs: tuple[str, ...] | list[str] | None = None,
+) -> str | None:
+    """Return why ``path`` is off-limits, or None if allowed.
+
+    Matching is by directory segment and case-insensitive, so nested paths
+    (``sub/.git/config``) and ``.GIT`` are caught. Pass a path relative to
+    the security root when possible. ``protected_dirs`` defaults to
+    ``protected_write_dirs()``.
+    """
+    parts = _parts_lower(path)
+    for d in ALWAYS_DENIED_DIRS:
+        if _contains_dir(parts, d):
+            return f"paths inside {d}/ are never accessible to agents"
+    if write:
+        dirs = protected_write_dirs() if protected_dirs is None else protected_dirs
+        for d in dirs:
+            if _contains_dir(parts, d):
+                return (f"writes to {d}/ are blocked by default "
+                        f"(set {ALLOW_PROTECTED_WRITES_ENV}=1 to allow)")
+    return None
+
+
 # -- Agent-supplied path validation (issue #207) --
 
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -90,10 +149,11 @@ def validate_agent_path(path: str) -> str:
         raise ValueError(f"path has no file component: {raw!r}")
     if ".." in parts:
         raise ValueError(f"'..' segments are not allowed: {raw!r}")
-    if any(p.lower() == ".git" for p in parts):  # .GIT == .git on case-insensitive filesystems
-        raise ValueError(f"paths inside .git/ are not allowed: {raw!r}")
-
     cleaned = "/".join(parts)
+    # Agent target paths are write targets: apply the write rules (#208).
+    violation = path_policy_violation(cleaned, write=True)
+    if violation:
+        raise ValueError(f"{violation}: {raw!r}")
     if is_blocked_path(cleaned):
         raise ValueError(f"path matches the secrets blocklist: {raw!r}")
     return cleaned

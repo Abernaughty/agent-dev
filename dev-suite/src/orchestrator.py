@@ -66,7 +66,13 @@ from .tools.code_parser import (
 )
 from .tools.github_fetch import extract_github_refs, fetch_issue_or_pr
 from .tools.mcp_bridge import READONLY_TOOLS
-from .tools.paths import PathValidationError, find_repo_root, is_blocked_path, resolve_contained
+from .tools.paths import (
+    PathValidationError,
+    find_repo_root,
+    is_blocked_path,
+    path_policy_violation,
+    resolve_contained,
+)
 from .tracing import add_trace_event, create_trace_config
 
 load_dotenv()
@@ -1542,6 +1548,12 @@ async def apply_code_node(state: GraphState) -> dict:
         except PathValidationError as e:
             logger.warning("[APPLY_CODE] Refusing to write unsafe path %s: %s", pf.path, e)
             trace.append(f"apply_code: refused unsafe path {pf.path!r}")
+            continue
+        # Issue #208: .git/ and protected dirs, checked on the resolved path
+        reason = path_policy_violation(target.relative_to(repo_root.resolve()), write=True)
+        if reason or is_blocked_path(pf.path):
+            logger.warning("[APPLY_CODE] Refusing to write %s: %s", pf.path, reason or "blocklisted file")
+            trace.append(f"apply_code: refused protected path {pf.path!r}")
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
