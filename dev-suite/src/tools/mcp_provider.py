@@ -28,6 +28,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from .mcp_bridge import MCPConfig, MCPConfigError
+from .paths import path_policy_violation
 from .provider import (
     DEFAULT_BLOCKED_PATTERNS,
     BlockedPathError,
@@ -183,9 +184,22 @@ class MCPToolProvider(ToolProvider):
 
     # Tool names that operate on filesystem paths (ours + MCP native)
     _FILESYSTEM_TOOL_NAMES = {
-        "filesystem_read", "filesystem_write", "filesystem_list",
-        "read_file", "write_file", "list_directory",
+        "filesystem_read", "filesystem_write", "filesystem_list", "filesystem_patch",
+        "read_file", "read_text_file", "read_multiple_files", "write_file", "edit_file",
+        "create_directory", "list_directory", "list_directory_with_sizes", "directory_tree",
+        "move_file", "search_files", "get_file_info",
+        "read_media_file", "list_allowed_directories",
     }
+    # Of those, the ones that change files (issue #208: protected-dir rules apply)
+    _FILESYSTEM_WRITE_TOOL_NAMES = {
+        "filesystem_write", "filesystem_patch", "write_file", "edit_file",
+        "create_directory", "move_file",
+    }
+    # Known read-only filesystem tools. Any other tool served by a filesystem
+    # server (e.g. a future delete_file) is treated as a write: fail closed.
+    _FILESYSTEM_READ_TOOL_NAMES = _FILESYSTEM_TOOL_NAMES - _FILESYSTEM_WRITE_TOOL_NAMES
+    # Argument names that hold paths, beyond the common ones.
+    _PATH_ARG_HINTS = ("path", "file", "source", "destination", "target", "dir")
 
     def __init__(
         self,
@@ -457,6 +471,41 @@ class MCPToolProvider(ToolProvider):
 
         return definitions
 
+    @classmethod
+    def _path_arguments(cls, arguments: dict) -> list[str]:
+        """All path-like string arguments of a filesystem tool call.
+
+        Matches any argument whose name contains a path hint (``path``,
+        ``file``, ``source``, ``destination``, ``target``, ``dir``), including
+        lists of strings such as ``paths`` or ``files``.
+        """
+        out: list[str] = []
+        for key, v in arguments.items():
+            if not any(h in key.lower() for h in cls._PATH_ARG_HINTS):
+                continue
+            if isinstance(v, str) and v:
+                out.append(v)
+            elif isinstance(v, list):
+                out.extend(x for x in v if isinstance(x, str) and x)
+        return out
+
+    def _relative_for_policy(self, file_path: str) -> str | Path:
+        """Resolved path relative to the workspace, or the path as given.
+
+        Relative paths are resolved against the workspace (where the MCP
+        server resolves them), not this process's cwd.
+        """
+        if self._workspace_root is None:
+            return file_path
+        p = Path(file_path)
+        # Resolve relative paths against the workspace too, so a symlink such
+        # as src/hooks -> .git/hooks is seen as .git/hooks.
+        target = p if p.is_absolute() else self._workspace_root / p
+        try:
+            return target.resolve().relative_to(self._workspace_root)
+        except (ValueError, OSError):
+            return file_path
+
     async def call_tool(self, name: str, arguments: dict) -> str:
         """Route a tool call to the correct MCP server session.
 
@@ -478,14 +527,31 @@ class MCPToolProvider(ToolProvider):
         await self._ensure_connected()
 
         # SEC-3: Block sensitive file access before reaching MCP server
-        if name in self._FILESYSTEM_TOOL_NAMES:
-            file_path = arguments.get("path", "")
-            if file_path and is_blocked_path(file_path, self._blocked_patterns):
+        is_fs_tool = (
+            name in self._FILESYSTEM_TOOL_NAMES
+            or self._tool_to_server.get(name) == "filesystem"
+        )
+        if is_fs_tool:
+            write = name not in self._FILESYSTEM_READ_TOOL_NAMES
+            path_args = self._path_arguments(arguments)
+            if write and not path_args:
+                # Fail closed: a write tool whose path we can't find can't be checked.
                 raise BlockedPathError(
-                    f"Access to '{Path(file_path).name}' is blocked by "
-                    f"security policy. Sensitive files (.env, private keys) "
-                    f"cannot be read or written by agents."
+                    f"Tool '{name}' was blocked: no path argument found to check "
+                    f"against the security policy."
                 )
+            for file_path in path_args:
+                if is_blocked_path(file_path, self._blocked_patterns):
+                    raise BlockedPathError(
+                        f"Access to '{Path(file_path).name}' is blocked by "
+                        f"security policy. Sensitive files (.env, private keys) "
+                        f"cannot be read or written by agents."
+                    )
+                # Issue #208: .git/ never; protected dirs only on writes
+                reason = (path_policy_violation(file_path, write=write)
+                          or path_policy_violation(self._relative_for_policy(file_path), write=write))
+                if reason:
+                    raise BlockedPathError(f"Access to '{file_path}' is blocked: {reason}.")
 
         server_name = self._tool_to_server.get(name)
         if not server_name:

@@ -34,6 +34,7 @@ from .paths import (
     PathValidationError,
     find_repo_root,
     is_blocked_path,
+    path_policy_violation,
     resolve_contained,
     resolve_smart,
 )
@@ -405,10 +406,26 @@ class LocalToolProvider(ToolProvider):
                 f"read or written by agents."
             )
 
+    def _check_policy(self, requested: str, validated: Path, *, write: bool) -> None:
+        """Raise BlockedPathError for .git/ and, on writes, protected dirs (issue #208).
+
+        Checks both the requested string and the resolved path relative to
+        the security root, so ``src/../.git/hooks`` and symlinks are caught.
+        """
+        try:
+            rel = validated.relative_to(self.allowed_root)
+        except ValueError:
+            rel = validated
+        for candidate in (requested, rel):
+            reason = path_policy_violation(candidate, write=write)
+            if reason:
+                raise BlockedPathError(f"Access to '{requested}' is blocked: {reason}.")
+
     async def _filesystem_read(self, path: str) -> str:
         """Read a file within the allowed root."""
         self._check_blocked(path)
         validated = _validate_path(path, self.workspace_root, self.allowed_root)
+        self._check_policy(path, validated, write=False)
 
         if not validated.is_file():
             raise FileNotFoundError(f"File not found: {path}")
@@ -419,6 +436,7 @@ class LocalToolProvider(ToolProvider):
         """Write content to a file within the allowed root."""
         self._check_blocked(path)
         validated = _validate_path(path, self.workspace_root, self.allowed_root)
+        self._check_policy(path, validated, write=True)
 
         validated.parent.mkdir(parents=True, exist_ok=True)
         validated.write_text(content, encoding="utf-8")
@@ -436,6 +454,7 @@ class LocalToolProvider(ToolProvider):
         """
         self._check_blocked(path)
         validated = _validate_path(path, self.workspace_root, self.allowed_root)
+        self._check_policy(path, validated, write=True)
 
         if not validated.is_file():
             raise FileNotFoundError(f"File not found: {path}")
@@ -473,7 +492,9 @@ class LocalToolProvider(ToolProvider):
 
     async def _filesystem_list(self, path: str) -> str:
         """List contents of a directory within the allowed root."""
+        self._check_blocked(path)
         validated = _validate_path(path, self.workspace_root, self.allowed_root)
+        self._check_policy(path, validated, write=False)
 
         if not validated.is_dir():
             raise NotADirectoryError(f"Not a directory: {path}")
