@@ -24,7 +24,7 @@
 		"vite": "^7.3.1"
 	},
 	"dependencies": {
-		"isomorphic-dompurify": "^2.22.0",
+		"isomorphic-dompurify": "^4.10.0",
 		"marked": "^15.0.0"
 	}
 }
