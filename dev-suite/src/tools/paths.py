@@ -255,3 +255,23 @@ def resolve_contained(
             f"allowed root '{security_root}'"
         )
     return resolved
+
+
+# -- Sandbox uploads (issue #209) --
+
+def sandbox_upload_violation(path: str) -> str | None:
+    """Return why ``path`` must not be uploaded to a sandbox, or None if fine.
+
+    Applies to every file sent to E2B: no secrets-blocklist matches, nothing
+    inside ``.git/``, and only plain relative paths.
+    """
+    if not isinstance(path, str) or not path.strip():
+        return "empty path"
+    norm = path.replace("\\", "/")
+    if norm.startswith("/") or _DRIVE_RE.match(norm):
+        return "absolute path"
+    if ".." in PurePosixPath(norm).parts:
+        return "'..' segment"
+    if is_blocked_path(norm):
+        return "matches the secrets blocklist"
+    return path_policy_violation(norm, write=False)
