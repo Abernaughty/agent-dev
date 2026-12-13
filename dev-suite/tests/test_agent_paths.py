@@ -25,8 +25,8 @@ def test_valid_paths_are_normalised(raw, expected):
     "", "   ", ".",
     "/etc/passwd", "C:\\Windows\\x", "C:/x", "\\\\server\\share\\x",
     "../x.py", "src/../../x.py", "a/../b.py",
-    ".git/hooks/pre-commit", "sub/.git/config",
-    ".env", "dev-suite/.env", "config/server.key", "id_rsa",
+    ".git/hooks/pre-commit", "sub/.git/config", ".GIT/hooks/x",
+    ".env", "dev-suite/.env", ".ENV", "Server.KEY", "config/server.key", "id_rsa",
     "bad\x00name.py",
 ])
 def test_unsafe_paths_rejected(bad):
@@ -90,6 +90,9 @@ def test_written_paths(tmp_path):
     ]
     assert _written_paths(log, tmp_path, tmp_path) == {(tmp_path / "a.py").resolve()}
     assert _written_paths([{"tool": "filesystem_write", "success": True}], tmp_path, tmp_path) is None
+    # Every recorded path invalid -> unknown (None), not "nothing written" (empty set)
+    only_bad = [{"tool": "filesystem_write", "success": True, "path": "/sandbox/greet.py"}]
+    assert _written_paths(only_bad, tmp_path, tmp_path) is None
 
 
 async def test_apply_code_only_includes_written_target_files(tmp_path):

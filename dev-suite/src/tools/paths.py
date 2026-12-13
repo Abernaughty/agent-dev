@@ -51,8 +51,9 @@ def is_blocked_path(path: str, patterns: list[str] | None = None) -> bool:
     if patterns is None:
         patterns = DEFAULT_BLOCKED_PATTERNS
 
-    filename = Path(path).name
-    return any(fnmatch.fnmatch(filename, pattern) for pattern in patterns)
+    # Case-insensitive: '.ENV' is the same file as '.env' on macOS/Windows.
+    filename = Path(path).name.lower()
+    return any(fnmatch.fnmatchcase(filename, pattern.lower()) for pattern in patterns)
 
 
 # -- Agent-supplied path validation (issue #207) --
@@ -89,7 +90,7 @@ def validate_agent_path(path: str) -> str:
         raise ValueError(f"path has no file component: {raw!r}")
     if ".." in parts:
         raise ValueError(f"'..' segments are not allowed: {raw!r}")
-    if ".git" in parts:
+    if any(p.lower() == ".git" for p in parts):  # .GIT == .git on case-insensitive filesystems
         raise ValueError(f"paths inside .git/ are not allowed: {raw!r}")
 
     cleaned = "/".join(parts)

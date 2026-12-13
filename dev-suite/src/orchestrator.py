@@ -627,8 +627,9 @@ _WRITE_TOOLS = ("filesystem_write", "filesystem_patch")
 def _written_paths(tool_calls_log: list[dict], workspace_root: Path, repo_root: Path) -> set[Path] | None:
     """Resolved paths of files successfully written by tools, or None if unknown.
 
-    Returns None when no write entry records a ``path`` (older logs), so
-    callers can fall back to their previous behaviour. Paths that fail
+    Returns None when no write entry records a usable ``path`` (older logs,
+    or every recorded path failed validation), so callers fall back to their
+    previous behaviour instead of dropping every file. Paths that fail
     validation are ignored.
     """
     recorded = [
@@ -643,7 +644,7 @@ def _written_paths(tool_calls_log: list[dict], workspace_root: Path, repo_root: 
             out.add(resolve_contained(p, workspace_root, repo_root))
         except PathValidationError:
             continue
-    return out
+    return out or None
 
 
 def _resolve_target_path(
