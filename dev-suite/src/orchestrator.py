@@ -49,6 +49,7 @@ from .agents.qa import FailureReport
 from .memory.factory import create_memory_store
 from .memory.protocol import MemoryStore
 from .memory.summarizer import summarize_writes_sync
+from .model_defaults import architect_model, developer_model, qa_model
 from .sandbox.e2b_runner import E2BRunner, SandboxResult
 from .sandbox.project_runner import (
     ProjectValidationRunner,
@@ -226,17 +227,17 @@ def _create_llm(model: str, *, temperature: float = 0.2, max_tokens: int | None 
 
 
 def _get_architect_llm():
-    model = os.getenv("ARCHITECT_MODEL", "gemini-3-flash-preview")
+    model = architect_model()
     return _create_llm(model, temperature=0.2)
 
 
 def _get_developer_llm():
-    model = os.getenv("DEVELOPER_MODEL", "claude-sonnet-4-20250514")
+    model = developer_model()
     return _create_llm(model, temperature=0.1, max_tokens=8192)
 
 
 def _get_qa_llm():
-    model = os.getenv("QA_MODEL", "claude-sonnet-4-20250514")
+    model = qa_model()
     return _create_llm(model, temperature=0.0, max_tokens=4096)
 
 

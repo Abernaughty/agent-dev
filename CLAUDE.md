@@ -100,10 +100,10 @@ e2b template build \
 LangGraph state machine orchestrating three agents in a plan -> build -> test loop:
 
 - **Architect** (default: `gemini-3-flash-preview`) — Creates structured JSON blueprints. Never writes code.
-- **Lead Dev** (default: `claude-sonnet-4-20250514`) — Executes blueprints. Writes and refactors code in E2B sandboxes.
-- **QA Agent** (default: `claude-sonnet-4-20250514`) — Runs tests, audits security, writes structured failure reports.
+- **Lead Dev** (default: `claude-sonnet-5-5`) — Executes blueprints. Writes and refactors code in E2B sandboxes.
+- **QA Agent** (default: `claude-sonnet-5-5`) — Runs tests, audits security, writes structured failure reports.
 
-Models are configurable via `ARCHITECT_MODEL` / `DEVELOPER_MODEL` / `QA_MODEL` in `dev-suite/.env`.
+Models are configurable via `ARCHITECT_MODEL` / `DEVELOPER_MODEL` / `QA_MODEL` / `PLANNER_MODEL` in `dev-suite/.env`. Defaults live in `src/model_defaults.py`.
 
 Key modules:
 - `src/orchestrator.py` — LangGraph state machine with retry logic (max 3 attempts + token budget)
