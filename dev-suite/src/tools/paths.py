@@ -16,11 +16,86 @@ string-prefix check is not safe: ``/x/proj-secrets`` starts with ``/x/proj``.
 
 from __future__ import annotations
 
-from pathlib import Path
+import fnmatch
+import re
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 class PathValidationError(Exception):
     """Raised when a filesystem path escapes the allowed workspace root."""
+
+
+# -- Secrets Blocklist (issue #157) --
+
+DEFAULT_BLOCKED_PATTERNS: list[str] = [
+    ".env", ".env.*", ".env.example",
+    "*.pem", "*.key", "*.p12", "*.pfx",
+    "id_rsa", "id_ed25519",
+]
+
+
+def is_blocked_path(path: str, patterns: list[str] | None = None) -> bool:
+    """Check if a file path matches any blocked security pattern.
+
+    Matches against the filename component only, so nested paths
+    like 'some/dir/.env' are still caught.
+
+    Args:
+        path: File path to check (relative or absolute).
+        patterns: Glob patterns to match against. Defaults to
+            DEFAULT_BLOCKED_PATTERNS.
+
+    Returns:
+        True if the path matches any blocked pattern.
+    """
+    if patterns is None:
+        patterns = DEFAULT_BLOCKED_PATTERNS
+
+    filename = Path(path).name
+    return any(fnmatch.fnmatch(filename, pattern) for pattern in patterns)
+
+
+# -- Agent-supplied path validation (issue #207) --
+
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def validate_agent_path(path: str) -> str:
+    """Check a file path that an LLM put in a Blueprint, SubTask or FailureReport.
+
+    Agent paths must be plain repo-relative paths. Rejects (``ValueError``):
+    empty paths, absolute paths (POSIX, Windows drive or UNC), any ``..``
+    segment, anything inside ``.git/``, and files matching the secrets
+    blocklist. Returns the path normalised to forward slashes, without a
+    leading ``./``.
+
+    This is a schema-level check. File access still goes through
+    ``resolve_contained``, which also catches symlinks.
+    """
+    if not isinstance(path, str):
+        raise ValueError(f"path must be a string, got {type(path).__name__}")
+    raw = path.strip()
+    if not raw:
+        raise ValueError("empty path")
+    if "\x00" in raw:
+        raise ValueError(f"path contains a NUL byte: {raw!r}")
+
+    norm = raw.replace("\\", "/")
+    if norm.startswith("/") or _DRIVE_RE.match(norm) or PureWindowsPath(raw).is_absolute():
+        raise ValueError(f"absolute paths are not allowed: {raw!r}")
+
+    parts = [p for p in PurePosixPath(norm).parts if p not in ("", ".")]
+    if not parts:
+        raise ValueError(f"path has no file component: {raw!r}")
+    if ".." in parts:
+        raise ValueError(f"'..' segments are not allowed: {raw!r}")
+    if ".git" in parts:
+        raise ValueError(f"paths inside .git/ are not allowed: {raw!r}")
+
+    cleaned = "/".join(parts)
+    if is_blocked_path(cleaned):
+        raise ValueError(f"path matches the secrets blocklist: {raw!r}")
+    return cleaned
 
 
 def _is_unsafe_boundary(path: Path) -> bool:

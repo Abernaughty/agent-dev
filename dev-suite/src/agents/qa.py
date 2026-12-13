@@ -14,6 +14,8 @@ from enum import Enum
 
 from pydantic import BaseModel, field_validator, model_validator
 
+from ..tools.paths import validate_agent_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -97,6 +99,22 @@ class FailureReport(BaseModel):
         than crashing.
         """
         return [] if v is None else v
+
+    @field_validator("failed_files")
+    @classmethod
+    def _drop_unsafe_failed_files(cls, v: list[str]) -> list[str]:
+        """Drop unsafe agent-chosen paths instead of failing the whole report (issue #207).
+
+        A bad path in a QA verdict shouldn't throw away the verdict itself, so
+        unsafe entries are removed and logged rather than raising.
+        """
+        safe: list[str] = []
+        for f in v:
+            try:
+                safe.append(validate_agent_path(f))
+            except ValueError as e:
+                logger.warning("[QA] Dropping unsafe failed_files entry %r: %s", f, e)
+        return safe
 
     @field_validator(
         "tests_passed", "tests_failed", mode="before"

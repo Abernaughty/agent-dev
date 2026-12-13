@@ -105,7 +105,9 @@ async def test_apply_code_skips_unsafe_target_paths(repo):
     from src.orchestrator import apply_code_node
 
     root, ws = repo
-    bp = Blueprint(
+    # model_construct skips the #207 schema validation, to prove the
+    # read-side containment check holds on its own (defense in depth).
+    bp = Blueprint.model_construct(
         task_id="t1",
         target_files=["../../repo-secrets/key.txt", "/etc/hostname", "src/main.py"],
         instructions="x",
