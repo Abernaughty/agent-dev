@@ -36,8 +36,7 @@ from src.tools.provider import ToolDefinition, ToolNotFoundError
 class MockTool:
     """Mock MCP tool from list_tools() response.
 
-    The real MCP SDK uses camelCase 'inputSchema' (from JSON-RPC spec).
-    We store as snake_case and expose a property to match.
+    mcp>=2 exposes snake_case model fields (input_schema), matching this mock.
     """
     name: str
     description: str = "A mock tool"
@@ -46,10 +45,6 @@ class MockTool:
         "properties": {"path": {"type": "string"}},
         "required": ["path"],
     })
-
-    @property
-    def inputSchema(self):  # noqa: N802
-        return self.input_schema
 
 
 @dataclass

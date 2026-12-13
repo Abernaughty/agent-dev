@@ -461,11 +461,8 @@ class MCPToolProvider(ToolProvider):
                     ToolDefinition(
                         name=tool.name,
                         description=tool.description or "",
-                        parameters=(
-                            tool.inputSchema
-                            if tool.inputSchema
-                            else {}
-                        ),
+                        # mcp>=2 uses snake_case model fields (issue #239)
+                        parameters=tool.input_schema or {},
                     )
                 )
 
@@ -511,7 +508,7 @@ class MCPToolProvider(ToolProvider):
 
         Looks up which server provides the named tool, then dispatches
         via the MCP SDK's call_tool(). Handles both traditional content
-        blocks (text, images) and structured output (structuredContent)
+        blocks (text, images) and structured output (structured_content)
         introduced in newer MCP spec versions.
 
         Args:
@@ -573,16 +570,17 @@ class MCPToolProvider(ToolProvider):
                 # Non-text content (images, etc.) — stringify
                 parts.append(str(content_block))
 
-        if parts:
-            return "\n".join(parts)
+        text = "\n".join(parts)
+        if not text:
+            # Fall back to structured_content if no text content blocks.
+            # Newer MCP servers may return structured JSON data via this
+            # field instead of (or alongside) traditional content blocks.
+            structured = getattr(result, "structured_content", None)
+            if structured is not None:
+                text = json_module.dumps(structured) if isinstance(structured, dict) else str(structured)
 
-        # Fall back to structuredContent if no text content blocks.
-        # Newer MCP servers may return structured JSON data via this
-        # field instead of (or alongside) traditional content blocks.
-        structured = getattr(result, "structuredContent", None)
-        if structured is not None:
-            if isinstance(structured, dict):
-                return json_module.dumps(structured)
-            return str(structured)
-
-        return ""
+        # In mcp>=2 a tool that raises comes back as a result with is_error
+        # set, not an exception. Prefix it so callers count it as a failure.
+        if getattr(result, "is_error", False) is True and not text.startswith("Error"):
+            text = f"Error: {text}" if text else "Error: tool reported a failure"
+        return text
