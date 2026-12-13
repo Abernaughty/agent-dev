@@ -6,20 +6,25 @@
  *
  * Issue #37: SvelteKit API Routes & Providers
  * Issue #106: Fix FastAPI 422 detail parsing (array-of-objects)
+ * Issue #217: read BACKEND_URL / API_SECRET at runtime ($env/dynamic/private)
+ *   so the dashboard builds and type-checks without a .env file, and the
+ *   secret is not baked into the build output.
  */
 
-import { BACKEND_URL, API_SECRET } from '$env/static/private';
+import { env } from '$env/dynamic/private';
 
-/** Backend base URL with trailing slash stripped. */
-const BASE = (BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, '');
+/** Backend base URL with trailing slash stripped, read at request time. */
+export function backendBaseUrl(): string {
+	return (env.BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, '');
+}
 
 /** Common headers for all backend requests. */
 function authHeaders(): Record<string, string> {
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json'
 	};
-	if (API_SECRET) {
-		headers['Authorization'] = `Bearer ${API_SECRET}`;
+	if (env.API_SECRET) {
+		headers['Authorization'] = `Bearer ${env.API_SECRET}`;
 	}
 	return headers;
 }
@@ -68,7 +73,7 @@ export async function apiFetch<T = unknown>(
 	path: string,
 	init?: RequestInit
 ): Promise<ApiResult<T>> {
-	const url = `${BASE}${path}`;
+	const url = `${backendBaseUrl()}${path}`;
 
 	try {
 		const res = await fetch(url, {
@@ -113,7 +118,7 @@ export async function apiFetch<T = unknown>(
  * through to the browser as a streaming response.
  */
 export async function apiStream(): Promise<Response> {
-	const url = `${BASE}/stream`;
+	const url = `${backendBaseUrl()}/stream`;
 	return fetch(url, {
 		headers: {
 			...authHeaders(),
@@ -121,6 +126,3 @@ export async function apiStream(): Promise<Response> {
 		}
 	});
 }
-
-/** Re-export the base URL for logging / health checks. */
-export { BASE as BACKEND_BASE_URL };
